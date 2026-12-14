@@ -1,0 +1,49 @@
+{
+  "projeto": "api_server",
+  "objetivo": "API interna de contas e saldos da cooperativa",
+  "fases": [
+    {
+      "id": 1,
+      "nome": "Estrutura e Docker",
+      "tarefas": [
+        { "titulo": "Esqueleto FastAPI", "status": "concluida" },
+        { "titulo": "Dockerfile e compose", "status": "concluida" }
+      ]
+    },
+    {
+      "id": 2,
+      "nome": "Autenticação",
+      "tarefas": [
+        { "titulo": "Login com token", "status": "concluida" },
+        { "titulo": "Perfis de acesso", "status": "concluida" }
+      ]
+    },
+    {
+      "id": 3,
+      "nome": "Endpoints de contas",
+      "descricao": "CRUD de contas e consulta de saldo",
+      "tarefas": [
+        { "titulo": "Modelo Conta + migração", "status": "concluida", "agente": "principal" },
+        { "titulo": "GET /contas/{id}", "status": "concluida", "agente": "principal" },
+        { "titulo": "Testes do /contas", "status": "andamento", "agente": "escritor-testes" },
+        { "titulo": "POST /contas/{id}/bloqueio", "status": "pendente" },
+        { "titulo": "Documentação OpenAPI", "status": "pendente" }
+      ]
+    },
+    {
+      "id": 4,
+      "nome": "Relatórios",
+      "tarefas": [
+        { "titulo": "Extrato por período", "status": "pendente" },
+        { "titulo": "Exportar CSV", "status": "pendente" }
+      ]
+    },
+    {
+      "id": 5,
+      "nome": "Deploy em produção",
+      "tarefas": [
+        { "titulo": "Pipeline de deploy", "status": "pendente" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+services:
+  observa:
+    build: .
+    container_name: observa
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      OBSERVA_TOKEN: ${OBSERVA_TOKEN:-}
+      OBSERVA_RETENCAO_DIAS: ${OBSERVA_RETENCAO_DIAS:-30}
+      TZ: America/Cuiaba
+    volumes:
+      - observa_dados:/data
+
+volumes:
+  observa_dados:
