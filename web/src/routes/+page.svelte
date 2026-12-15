@@ -138,7 +138,7 @@
     return { concluida: '✓', andamento: '●', pendente: '○', cancelada: '–' }[s] || '○';
   }
   function corStatusAgente(s) {
-    return { ativo: 'var(--ok)', aguardando: 'var(--alerta)', sua_vez: 'var(--andamento)', parado: 'var(--text-2)', concluido: 'var(--text-2)', ocioso: 'var(--text-2)', encerrado: 'var(--text-2)' }[s] || 'var(--text-2)';
+    return { ativo: 'var(--ok)', segundo_plano: 'var(--ok)', aguardando: 'var(--alerta)', sua_vez: 'var(--andamento)', parado: 'var(--text-2)', concluido: 'var(--text-2)', ocioso: 'var(--text-2)', encerrado: 'var(--text-2)' }[s] || 'var(--text-2)';
   }
   function arvore(agentes) {
     const porPai = {};
@@ -222,7 +222,7 @@
                 {#if a.nivel}<span class="muted">└</span>{/if}
                 <span class="dot" style="background:{corStatusAgente(a.status)}"></span>
                 <span class="nome">{a.agent}</span>
-                <span class="st" style="color:{corStatusAgente(a.status)}">{a.status === 'sua_vez' ? 'sua vez' : a.status}</span>
+                <span class="st" style="color:{corStatusAgente(a.status)}">{a.status === 'sua_vez' ? 'sua vez' : a.status === 'segundo_plano' ? 'em segundo plano' : a.status}</span>
               </div>
             {/each}
           </div>

@@ -31,6 +31,9 @@ MAX_PAYLOAD = 20_000  # bytes de payload guardados por evento
 ACTIVE_WINDOW = 10 * 60  # segundos sem evento até o agente ser considerado ocioso
 # por quanto tempo uma sessão parada esperando você continua contando em "Aguardando você"
 WAIT_WINDOW = int(os.getenv("OBSERVA_ESPERA_HORAS", "12")) * 3600
+# tempo máximo em que "em segundo plano" é confiável (se o aviso de fim se perder, volta a "sua vez")
+BG_WINDOW = int(os.getenv("OBSERVA_SEGUNDO_PLANO_HORAS", "3")) * 3600
+RODANDO = ("ativo", "segundo_plano")
 ESPERANDO = ("aguardando", "sua_vez")  # aguardando = pede permissão; sua_vez = terminou e espera sua mensagem
 
 _lock = threading.Lock()
@@ -97,6 +100,10 @@ def db() -> sqlite3.Connection:
         _conn.row_factory = sqlite3.Row
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
+        cols = {r["name"] for r in _conn.execute("PRAGMA table_info(agents)")}
+        if "bg_pendentes" not in cols:  # tarefas em segundo plano (Monitor, Bash em background) ainda rodando
+            _conn.execute("ALTER TABLE agents ADD COLUMN bg_pendentes INTEGER DEFAULT 0")
+        _conn.commit()
     return _conn
 
 
@@ -204,6 +211,37 @@ def _status_notificacao(p: dict) -> str:
     return "aguardando"
 
 
+def _status_efetivo(a: dict, now: float) -> str:
+    """Status para exibir: 'segundo_plano' muito antigo volta a 'sua_vez' (o aviso de fim pode ter se perdido)."""
+    if a["status"] == "segundo_plano" and now - a["last_seen"] > BG_WINDOW:
+        return "sua_vez"
+    return a["status"]
+
+
+def _terminal_bg(p: dict) -> bool:
+    """Prompt automático <task-notification> que informa o fim de uma tarefa em segundo plano."""
+    txt = str(p.get("prompt") or "")
+    return "<task-notification>" in txt and re.search(r"<status>(completed|failed|killed|stopped|error)</status>", txt) is not None
+
+
+def _inicia_bg(ev: str, tool: str | None, p: dict) -> bool:
+    if ev != "PostToolUse":
+        return False
+    if tool == "Monitor":
+        return True
+    return tool == "Bash" and bool((p.get("tool_input") or {}).get("run_in_background"))
+
+
+def _trabalho_pendente(c, project, sid, now) -> bool:
+    """Há tarefa em segundo plano ou subagente rodando nesta sessão?"""
+    r = c.execute("SELECT COALESCE(SUM(bg_pendentes),0) n FROM agents WHERE project=? AND session_id=?", (project, sid)).fetchone()
+    if r["n"] > 0:
+        return True
+    r = c.execute("SELECT COUNT(*) n FROM agents WHERE project=? AND session_id=? AND status='ativo' AND parent IS NOT NULL AND last_seen>?",
+                  (project, sid, now - ACTIVE_WINDOW)).fetchone()
+    return r["n"] > 0
+
+
 def _upsert_agent(c, project, sid, agent, status, now, parent=None, desc=None):
     c.execute(
         """INSERT INTO agents(project, session_id, agent, parent, description, status, started, last_seen, events)
@@ -299,13 +337,25 @@ def registrar(p: dict) -> dict:
         elif ev == "SubagentStop":
             _upsert_agent(c, project, sid, agent, "concluido", now, parent="principal")
         elif ev == "Stop":
-            _upsert_agent(c, project, sid, agent, "sua_vez", now)
+            # terminou a resposta, mas se há laço/subagente rodando ele não espera você: está em segundo plano
+            bg = agent == "principal" and _trabalho_pendente(c, project, sid, now)
+            _upsert_agent(c, project, sid, agent, "segundo_plano" if bg else "sua_vez", now)
         elif ev == "PermissionRequest":
             _upsert_agent(c, project, sid, agent, "aguardando", now)
         elif ev == "Notification":
-            _upsert_agent(c, project, sid, agent, _status_notificacao(p), now)
+            st = _status_notificacao(p)
+            if st == "sua_vez" and agent == "principal" and _trabalho_pendente(c, project, sid, now):
+                st = "segundo_plano"
+            _upsert_agent(c, project, sid, agent, st, now)
         else:
             _upsert_agent(c, project, sid, agent, "ativo", now, parent=None if agent == "principal" else "principal")
+        # contagem de tarefas em segundo plano da sessão (na linha do agente que as iniciou)
+        if _inicia_bg(ev, tool, p):
+            c.execute("UPDATE agents SET bg_pendentes=COALESCE(bg_pendentes,0)+1 WHERE project=? AND session_id=? AND agent=?",
+                      (project, sid, agent))
+        elif ev == "UserPromptSubmit" and _terminal_bg(p):
+            c.execute("""UPDATE agents SET bg_pendentes=MAX(COALESCE(bg_pendentes,0)-1,0)
+                         WHERE project=? AND session_id=? AND agent=?""", (project, sid, agent))
         # quem chama Task/Agent cria um filho
         if ev == "PreToolUse" and tool in ("Task", "Agent"):
             inp = p.get("tool_input") or {}
@@ -450,16 +500,21 @@ def resumo_geral():
     now = time.time()
     inicio_dia = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     ag = q("""SELECT status, last_seen FROM agents WHERE last_seen > ?""", (now - 86400,))
+    for a in ag:
+        a["status"] = _status_efetivo(a, now)
     esperando = q(
         f"""SELECT a.project, a.session_id, a.agent, a.status, a.last_seen,
                   (SELECT summary FROM events e WHERE e.project=a.project AND e.session_id=a.session_id
                    ORDER BY e.id DESC LIMIT 1) motivo
-           FROM agents a WHERE a.status IN ({",".join("?" * len(ESPERANDO))}) AND a.last_seen > ?
+           FROM agents a WHERE a.status IN ({",".join("?" * (len(ESPERANDO) + 1))}) AND a.last_seen > ?
            ORDER BY a.status, a.last_seen""",
-        (*ESPERANDO, now - WAIT_WINDOW))
+        (*ESPERANDO, "segundo_plano", now - WAIT_WINDOW))
+    for e in esperando:
+        e["status"] = _status_efetivo(e, now)
+    esperando = [e for e in esperando if e["status"] in ESPERANDO]
     return {
         "projetos_ativos": q("SELECT COUNT(DISTINCT project) n FROM events WHERE ts > ?", (now - ACTIVE_WINDOW,))[0]["n"],
-        "agentes_ativos": sum(1 for a in ag if a["status"] == "ativo" and now - a["last_seen"] < ACTIVE_WINDOW),
+        "agentes_ativos": sum(1 for a in ag if a["status"] in RODANDO and now - a["last_seen"] < (BG_WINDOW if a["status"] == "segundo_plano" else ACTIVE_WINDOW)),
         "aguardando": len(esperando),
         "esperando": esperando,
         "eventos_hoje": q("SELECT COUNT(*) n FROM events WHERE ts >= ?", (inicio_dia,))[0]["n"],
@@ -476,9 +531,11 @@ def projetos():
         if r not in {x["project"] for x in rows}:
             rows.append({"project": r, "ultimo": None, "eventos": 0})
     ag = q("SELECT project, status, last_seen FROM agents WHERE last_seen > ?", (now - 86400,))
+    for a in ag:
+        a["status"] = _status_efetivo(a, now)
     for r in rows:
         meus = [a for a in ag if a["project"] == r["project"]]
-        r["agentes_ativos"] = sum(1 for a in meus if a["status"] == "ativo" and now - a["last_seen"] < ACTIVE_WINDOW)
+        r["agentes_ativos"] = sum(1 for a in meus if a["status"] in RODANDO and now - a["last_seen"] < (BG_WINDOW if a["status"] == "segundo_plano" else ACTIVE_WINDOW))
         r["aguardando"] = sum(1 for a in meus if a["status"] in ESPERANDO and now - a["last_seen"] < WAIT_WINDOW)
         r["permissao"] = sum(1 for a in meus if a["status"] == "aguardando" and now - a["last_seen"] < WAIT_WINDOW)
         r["ativo"] = bool(r["ultimo"] and now - r["ultimo"] < ACTIVE_WINDOW)
@@ -517,6 +574,7 @@ def agentes(project: str, horas: int = 24):
              (project, now - horas * 3600))
     sessoes: dict[str, dict] = {}
     for a in rows:
+        a["status"] = _status_efetivo(a, now)
         if a["status"] == "ativo" and now - a["last_seen"] > ACTIVE_WINDOW:
             a["status"] = "ocioso"
         s = sessoes.setdefault(a["session_id"], {"session_id": a["session_id"], "inicio": a["started"],
