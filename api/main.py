@@ -103,6 +103,8 @@ def db() -> sqlite3.Connection:
         cols = {r["name"] for r in _conn.execute("PRAGMA table_info(agents)")}
         if "bg_pendentes" not in cols:  # tarefas em segundo plano (Monitor, Bash em background) ainda rodando
             _conn.execute("ALTER TABLE agents ADD COLUMN bg_pendentes INTEGER DEFAULT 0")
+        if "bg_tasks" not in cols:  # {task_id: início} das tarefas em segundo plano; bg_pendentes = quantas
+            _conn.execute("ALTER TABLE agents ADD COLUMN bg_tasks TEXT")
         _conn.commit()
     return _conn
 
@@ -218,25 +220,63 @@ def _status_efetivo(a: dict, now: float) -> str:
     return a["status"]
 
 
-def _terminal_bg(p: dict) -> bool:
-    """Prompt automático <task-notification> que informa o fim de uma tarefa em segundo plano."""
+def _fim_bg(p: dict) -> str | None:
+    """Prompt automático <task-notification> que informa o fim de uma tarefa em segundo plano.
+    Devolve o task-id ('' se não vier) ou None se não for um fim (ex.: evento intermediário de um Monitor)."""
     txt = str(p.get("prompt") or "")
-    return "<task-notification>" in txt and re.search(r"<status>(completed|failed|killed|stopped|error)</status>", txt) is not None
+    if "<task-notification>" not in txt:
+        return None
+    terminou = re.search(r"<status>(completed|failed|killed|stopped|error)</status>", txt) \
+        or "[Monitor expired after" in txt  # o Monitor também termina por expiração, sem <status>
+    if not terminou:
+        return None
+    m = re.search(r"<task-id>([^<]+)</task-id>", txt)
+    return m.group(1).strip() if m else ""
 
 
-def _inicia_bg(ev: str, tool: str | None, p: dict) -> bool:
+def _inicio_bg(ev: str, tool: str | None, p: dict) -> str | None:
+    """Id da tarefa em segundo plano iniciada por este evento ('' se não der para saber), ou None."""
     if ev != "PostToolUse":
-        return False
+        return None
+    inp, resp = p.get("tool_input") or {}, p.get("tool_response")
+    resp = resp if isinstance(resp, dict) else {}
     if tool == "Monitor":
-        return True
-    return tool == "Bash" and bool((p.get("tool_input") or {}).get("run_in_background"))
+        return str(resp.get("taskId") or "")
+    if tool == "Bash" and inp.get("run_in_background"):
+        return str(resp.get("backgroundTaskId") or "")
+    return None
+
+
+def _bg_ler(c, project, sid, agent) -> dict:
+    r = c.execute("SELECT bg_tasks FROM agents WHERE project=? AND session_id=? AND agent=?", (project, sid, agent)).fetchone()
+    try:
+        return json.loads(r["bg_tasks"]) if r and r["bg_tasks"] else {}
+    except ValueError:
+        return {}
+
+
+def _bg_gravar(c, project, sid, agent, tarefas: dict, now: float) -> None:
+    tarefas = {k: v for k, v in tarefas.items() if now - v < BG_WINDOW}  # descarta as que perderam o aviso de fim
+    c.execute("UPDATE agents SET bg_tasks=?, bg_pendentes=? WHERE project=? AND session_id=? AND agent=?",
+              (json.dumps(tarefas), len(tarefas), project, sid, agent))
+
+
+def _bg_fim(c, project, sid, tid: str, now: float) -> None:
+    """Remove a tarefa terminada (pelo id; sem id ou id desconhecido, remove uma sem id) do agente que a iniciou."""
+    for r in c.execute("SELECT agent FROM agents WHERE project=? AND session_id=? AND bg_tasks IS NOT NULL", (project, sid)).fetchall():
+        t = _bg_ler(c, project, sid, r["agent"])
+        alvo = tid if tid in t else next((k for k in t if k.startswith("?")), None)
+        if alvo is not None:
+            t.pop(alvo, None)
+            _bg_gravar(c, project, sid, r["agent"], t, now)
+            return
 
 
 def _trabalho_pendente(c, project, sid, now) -> bool:
     """Há tarefa em segundo plano ou subagente rodando nesta sessão?"""
-    r = c.execute("SELECT COALESCE(SUM(bg_pendentes),0) n FROM agents WHERE project=? AND session_id=?", (project, sid)).fetchone()
-    if r["n"] > 0:
-        return True
+    for r in c.execute("SELECT agent FROM agents WHERE project=? AND session_id=? AND bg_tasks IS NOT NULL", (project, sid)).fetchall():
+        if any(now - v < BG_WINDOW for v in _bg_ler(c, project, sid, r["agent"]).values()):
+            return True
     r = c.execute("SELECT COUNT(*) n FROM agents WHERE project=? AND session_id=? AND status='ativo' AND parent IS NOT NULL AND last_seen>?",
                   (project, sid, now - ACTIVE_WINDOW)).fetchone()
     return r["n"] > 0
@@ -349,13 +389,16 @@ def registrar(p: dict) -> dict:
             _upsert_agent(c, project, sid, agent, st, now)
         else:
             _upsert_agent(c, project, sid, agent, "ativo", now, parent=None if agent == "principal" else "principal")
-        # contagem de tarefas em segundo plano da sessão (na linha do agente que as iniciou)
-        if _inicia_bg(ev, tool, p):
-            c.execute("UPDATE agents SET bg_pendentes=COALESCE(bg_pendentes,0)+1 WHERE project=? AND session_id=? AND agent=?",
-                      (project, sid, agent))
-        elif ev == "UserPromptSubmit" and _terminal_bg(p):
-            c.execute("""UPDATE agents SET bg_pendentes=MAX(COALESCE(bg_pendentes,0)-1,0)
-                         WHERE project=? AND session_id=? AND agent=?""", (project, sid, agent))
+        # tarefas em segundo plano da sessão (Monitor, Bash em background), por id; na linha do agente que as iniciou
+        novo_bg = _inicio_bg(ev, tool, p)
+        if novo_bg is not None:
+            t = _bg_ler(c, project, sid, agent)
+            t[novo_bg or f"?{now}"] = now
+            _bg_gravar(c, project, sid, agent, t, now)
+        elif ev == "UserPromptSubmit":
+            fim = _fim_bg(p)
+            if fim is not None:
+                _bg_fim(c, project, sid, fim, now)
         # quem chama Task/Agent cria um filho
         if ev == "PreToolUse" and tool in ("Task", "Agent"):
             inp = p.get("tool_input") or {}

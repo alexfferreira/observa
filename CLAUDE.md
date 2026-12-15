@@ -40,8 +40,11 @@ Status de agente: `ativo`, `aguardando` (pede permissão), `sua_vez` (terminou e
 `segundo_plano` (terminou a resposta mas há `Monitor`/`Bash` em background ou subagente rodando), `concluido` (subagente terminou), `ocioso` (calculado: ativo sem evento há 10 min), `encerrado`.
 "Aguardando você" = `aguardando` + `sua_vez` com atividade nas últimas `OBSERVA_ESPERA_HORAS` (12 h).
 `segundo_plano` não conta como espera e entra em "Agentes rodando"; se o aviso de fim se perder, volta a
-`sua_vez` após `OBSERVA_SEGUNDO_PLANO_HORAS` (3 h). O contador fica em `agents.bg_pendentes`: +1 no
-`PostToolUse` de `Monitor` ou `Bash` com `run_in_background`, −1 no prompt `<task-notification>` com status final.
+`sua_vez` após `OBSERVA_SEGUNDO_PLANO_HORAS` (3 h). As tarefas em background ficam em `agents.bg_tasks`
+(JSON `{task_id: início}`, `bg_pendentes` = quantas): entram no `PostToolUse` de `Monitor` (`tool_response.taskId`)
+ou `Bash` com `run_in_background` (`backgroundTaskId`) e saem no prompt `<task-notification>` com o mesmo
+`<task-id>` e `<status>` final **ou** `[Monitor expired after…]` (expiração não traz `<status>`). Evento
+intermediário de Monitor não encerra. Sem id, entra/sai uma marca anônima (`?<ts>`).
 
 Mudança de esquema: o banco é criado com `CREATE TABLE IF NOT EXISTS`. Coluna nova exige um
 `ALTER TABLE` protegido (checar `PRAGMA table_info`) dentro de `db()`, nunca apagar o banco.
@@ -110,7 +113,8 @@ Mudança de esquema: o banco é criado com `CREATE TABLE IF NOT EXISTS`. Coluna 
 - SQLite em vez de Postgres, para subir sem dependências. Trocar para Postgres só se o Alex pedir.
 - "Em segundo plano": um `Stop` com laço (`Monitor`) ou subagente rodando virava "sua vez" e gerava alerta
   falso. Agora vira `segundo_plano` (ver Modelo de dados). Limitação: tarefa em background que termina sem
-  `<task-notification>` fica em segundo plano até a janela de 3 h.
+  `<task-notification>` fica em segundo plano até a janela de 3 h. A primeira versão usava um contador cego e
+  vazava +1 a cada Monitor que expirava; por isso a contagem passou a ser por id.
 - Lateral de agentes: subagentes `subagente-<id>` do mesmo pai aparecem agrupados numa linha com contador.
 - "Aguardando você" contava só `Notification`. Passou a contar `PermissionRequest` (permissão),
   `Stop` do agente principal (sua vez) e `Notification` com `idle_prompt` (sua vez). Card lista os
