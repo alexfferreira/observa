@@ -140,19 +140,48 @@
   function corStatusAgente(s) {
     return { ativo: 'var(--ok)', segundo_plano: 'var(--ok)', aguardando: 'var(--alerta)', sua_vez: 'var(--andamento)', parado: 'var(--text-2)', concluido: 'var(--text-2)', ocioso: 'var(--text-2)', encerrado: 'var(--text-2)' }[s] || 'var(--text-2)';
   }
-  function arvore(agentes) {
+  const semNome = (a) => /^subagente-/.test(a.agent);
+  const ROTULO_STATUS = { ativo: ['ativo', 'ativos'], segundo_plano: ['em segundo plano', 'em segundo plano'], aguardando: ['aguardando', 'aguardando'], sua_vez: ['sua vez', 'sua vez'], concluido: ['concluído', 'concluídos'], ocioso: ['ocioso', 'ociosos'], encerrado: ['encerrado', 'encerrados'] };
+  // junta os subagentes sem tipo de um mesmo pai numa linha só, com contador e resumo de status
+  function agrupar(agentes) {
+    const grupos = {};
+    const out = [];
+    for (const a of agentes) {
+      if (!semNome(a)) { out.push(a); continue; }
+      const k = a.parent || '';
+      if (!grupos[k]) {
+        grupos[k] = { agent: `sem-nome@${k}`, parent: a.parent, grupo: true, itens: [], status: 'encerrado', description: '' };
+        out.push(grupos[k]);
+      }
+      grupos[k].itens.push(a);
+    }
+    for (const g of Object.values(grupos)) {
+      const cont = {};
+      for (const i of g.itens) cont[i.status] = (cont[i.status] || 0) + 1;
+      // cor do grupo: o status mais "vivo" entre os membros
+      g.status = ['aguardando', 'ativo', 'segundo_plano', 'sua_vez', 'ocioso', 'concluido', 'encerrado'].find((x) => cont[x]) || 'encerrado';
+      g.agent = `subagentes sem nome (${g.itens.length})`;
+      g.chave = `sem-nome@${g.parent || ''}`;
+      g.resumo = Object.entries(cont).map(([st, n]) => `${n} ${(ROTULO_STATUS[st] || [st, st])[n === 1 ? 0 : 1]}`).join(' · ');
+      g.description = g.itens.map((i) => i.agent).join(', ');
+    }
+    return out;
+  }
+  function arvore(lista) {
+    const agentes = agrupar(lista);
+    const id = (a) => a.chave || a.agent;
     const porPai = {};
     for (const a of agentes) (porPai[a.parent || ''] ||= []).push(a);
     const out = [];
     const visitar = (pai, nivel) => {
       for (const a of porPai[pai] || []) {
-        if (out.some((x) => x.agent === a.agent)) continue;
+        if (out.some((x) => id(x) === id(a))) continue;
         out.push({ ...a, nivel });
-        visitar(a.agent, nivel + 1);
+        if (!a.grupo) visitar(a.agent, nivel + 1);
       }
     };
     visitar('', 0);
-    for (const a of agentes) if (!out.some((x) => x.agent === a.agent)) out.push({ ...a, nivel: 1 });
+    for (const a of agentes) if (!out.some((x) => id(x) === id(a))) out.push({ ...a, nivel: 1 });
     return out;
   }
 </script>
@@ -217,12 +246,12 @@
         {#each sessoes.slice(0, 4) as s (s.session_id)}
           <div class="sessao">
             <div class="muted sessao-id">sessão {s.session_id.slice(0, 8)} · {ha(s.ultimo)}</div>
-            {#each arvore(s.agentes) as a (a.agent)}
+            {#each arvore(s.agentes) as a (a.chave || a.agent)}
               <div class="agente" style="padding-left:{a.nivel * 14}px" title={a.description || ''}>
                 {#if a.nivel}<span class="muted">└</span>{/if}
                 <span class="dot" style="background:{corStatusAgente(a.status)}"></span>
                 <span class="nome">{a.agent}</span>
-                <span class="st" style="color:{corStatusAgente(a.status)}">{a.status === 'sua_vez' ? 'sua vez' : a.status === 'segundo_plano' ? 'em segundo plano' : a.status}</span>
+                <span class="st" style="color:{corStatusAgente(a.status)}">{a.grupo ? a.resumo : a.status === 'sua_vez' ? 'sua vez' : a.status === 'segundo_plano' ? 'em segundo plano' : a.status}</span>
               </div>
             {/each}
           </div>
