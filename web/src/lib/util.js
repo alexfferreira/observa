@@ -13,8 +13,9 @@ export const TIPOS = {
   PostToolUseFailure: { rotulo: 'Falha', classe: 'vermelho' },
   SubagentStart: { rotulo: 'Subagente', classe: 'roxo' },
   SubagentStop: { rotulo: 'Sub. fim', classe: 'roxo' },
+  PermissionRequest: { rotulo: 'Permissão', classe: 'amarelo' },
   Notification: { rotulo: 'Aguardando', classe: 'amarelo' },
-  Stop: { rotulo: 'Parou', classe: 'cinza' },
+  Stop: { rotulo: 'Sua vez', classe: 'cinza' },
   SessionStart: { rotulo: 'Sessão', classe: 'cinza' },
   SessionEnd: { rotulo: 'Fim sessão', classe: 'cinza' },
   PreCompact: { rotulo: 'Compacta', classe: 'cinza' }

@@ -102,8 +102,11 @@ A aba **Fases** também mostra a **lista de tarefas que o próprio Claude cria**
 | Ferramenta | `PreToolUse` | o agente vai ler, editar, rodar comando etc. |
 | Resultado | `PostToolUse` | a ferramenta terminou (vermelho = erro) |
 | Subagente | `SubagentStart` / `SubagentStop` | um ajudante começou ou terminou |
-| Aguardando | `Notification` | o Claude está esperando você (permissão, pergunta) |
-| Parou | `Stop` | o agente terminou a resposta |
+| Permissão | `PermissionRequest` | o Claude pede permissão para usar uma ferramenta |
+| Aguardando | `Notification` | aviso do Claude Code (permissão ou "esperando sua mensagem") |
+| Sua vez | `Stop` | o agente terminou a resposta e espera a sua próxima mensagem |
+
+O card **Aguardando você** soma as sessões pedindo permissão (amarelo) e as que terminaram e esperam a sua resposta (azul). Uma sessão sai da lista quando você responde ou quando passa `OBSERVA_ESPERA_HORAS` (padrão: 12) sem atividade. O botão **Ativar alertas do navegador** faz o painel avisar com notificação do sistema, e a aba mostra o número de esperas no título.
 | Sessão | `SessionStart` / `SessionEnd` | abriu ou fechou o Claude Code |
 
 Clique em qualquer linha da timeline para ver o JSON completo do evento.
@@ -119,7 +122,7 @@ O hook envia **conteúdo real**: comandos, caminhos de arquivos, prompts e trech
 ## Problemas comuns
 
 - **Nada aparece:** confira se o Claude Code foi reiniciado depois de editar o `settings.json` e se `OBSERVA_URL` responde com `curl http://SEU-SERVIDOR:8787/api/health`.
-- **Erro sobre `SubagentStart` ao abrir o Claude Code:** sua versão ainda não tem esse evento. Apague a entrada do `settings.json`. Os subagentes continuam aparecendo pela ferramenta `Task`.
+- **Erro sobre `SubagentStart` ou `PermissionRequest` ao abrir o Claude Code:** sua versão ainda não tem esse evento. Apague a entrada do `settings.json`. Os subagentes continuam aparecendo pela ferramenta `Task`.
 - **Atrás de Nginx:** desligue o buffer na rota `/api/stream` (`proxy_buffering off;`) para o tempo real funcionar.
 - O hook **nunca trava o Claude**. Se o painel estiver fora do ar, o evento é descartado em silêncio (timeout de 2 s).
 

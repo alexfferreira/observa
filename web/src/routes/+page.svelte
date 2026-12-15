@@ -3,7 +3,9 @@
   import { api, corProjeto, tipo, hora, ha, TIPOS } from '$lib/util.js';
 
   let projetos = $state([]);
-  let resumo = $state({ projetos_ativos: 0, agentes_ativos: 0, aguardando: 0, eventos_hoje: 0, erros_hoje: 0 });
+  let resumo = $state({ projetos_ativos: 0, agentes_ativos: 0, aguardando: 0, esperando: [], eventos_hoje: 0, erros_hoje: 0 });
+  let alertas = $state(typeof Notification !== 'undefined' && Notification.permission === 'granted');
+  let jaAvisados = new Set();
   let eventos = $state([]);
   let selecionado = $state('');
   let aba = $state('atividade');
@@ -25,6 +27,28 @@
 
   async function carregarGeral() {
     [projetos, resumo] = await Promise.all([api('/api/projects'), api('/api/resumo')]);
+    avisar(resumo.esperando || []);
+  }
+
+  function avisar(lista) {
+    document.title = lista.length ? `(${lista.length}) Observa` : 'Observa · agentes Claude Code';
+    const atuais = new Set(lista.map((e) => `${e.session_id}|${e.agent}|${e.status}|${Math.floor(e.last_seen)}`));
+    for (const e of lista) {
+      const k = `${e.session_id}|${e.agent}|${e.status}|${Math.floor(e.last_seen)}`;
+      if (jaAvisados.has(k)) continue;
+      jaAvisados.add(k);
+      if (alertas && primeiraCarga === false) {
+        new Notification(`${e.project}: ${e.status === 'aguardando' ? 'pede permissão' : 'sua vez'}`, { body: e.motivo || '', tag: e.session_id });
+      }
+    }
+    for (const k of [...jaAvisados]) if (!atuais.has(k)) jaAvisados.delete(k);
+    primeiraCarga = false;
+  }
+  let primeiraCarga = true;
+
+  async function ativarAlertas() {
+    if (typeof Notification === 'undefined') return;
+    alertas = (await Notification.requestPermission()) === 'granted';
   }
 
   async function carregarEventos() {
@@ -114,7 +138,7 @@
     return { concluida: '✓', andamento: '●', pendente: '○', cancelada: '–' }[s] || '○';
   }
   function corStatusAgente(s) {
-    return { ativo: 'var(--ok)', aguardando: 'var(--alerta)', parado: 'var(--text-2)', concluido: 'var(--text-2)', ocioso: 'var(--text-2)', encerrado: 'var(--text-2)' }[s] || 'var(--text-2)';
+    return { ativo: 'var(--ok)', aguardando: 'var(--alerta)', sua_vez: 'var(--andamento)', parado: 'var(--text-2)', concluido: 'var(--text-2)', ocioso: 'var(--text-2)', encerrado: 'var(--text-2)' }[s] || 'var(--text-2)';
   }
   function arvore(agentes) {
     const porPai = {};
@@ -140,9 +164,12 @@
       <strong>Observa</strong>
       <span class="muted">agentes do Claude Code</span>
     </div>
-    <span class="conexao" class:on={conexao === 'conectado'}>
-      <span class="dot"></span>{conexao}
-    </span>
+    <div class="direita">
+      {#if !alertas}<button class="btn-alerta" onclick={ativarAlertas}>Ativar alertas do navegador</button>{/if}
+      <span class="conexao" class:on={conexao === 'conectado'}>
+        <span class="dot"></span>{conexao}
+      </span>
+    </div>
   </header>
 
   <section class="metricas">
@@ -151,6 +178,12 @@
     <div class="metrica"><span class="muted">Eventos hoje</span><b>{resumo.eventos_hoje.toLocaleString('pt-BR')}</b></div>
     <div class="metrica" class:alerta={resumo.aguardando > 0}>
       <span class="muted">Aguardando você</span><b>{resumo.aguardando}</b>
+      {#each (resumo.esperando || []).slice(0, 3) as e (e.session_id + e.agent)}
+        <button class="espera" onclick={() => selecionar(e.project)} title={e.motivo || ''}>
+          <span class="dot" style="background:{e.status === 'aguardando' ? 'var(--alerta)' : 'var(--andamento)'}"></span>
+          {e.project} · {e.status === 'aguardando' ? 'permissão' : 'sua vez'} · {ha(e.last_seen)}
+        </button>
+      {/each}
     </div>
     <div class="metrica" class:erro={resumo.erros_hoje > 0}>
       <span class="muted">Erros hoje</span><b>{resumo.erros_hoje}</b>
@@ -168,7 +201,8 @@
         <button class="proj" class:sel={selecionado === p.project} onclick={() => selecionar(p.project)}>
           <span class="dot" style="background:{corProjeto(p.project)}; opacity:{p.ativo ? 1 : 0.35}"></span>
           <span class="nome">{p.project}</span>
-          {#if p.aguardando}<span class="pill amarelo">{p.aguardando}</span>{/if}
+          {#if p.permissao}<span class="pill amarelo" title="Pedindo permissão">permissão</span>
+          {:else if p.aguardando}<span class="pill azul" title="Terminou e espera sua mensagem">sua vez</span>{/if}
           {#if p.agentes_ativos}<span class="cont">{p.agentes_ativos}</span>{/if}
         </button>
         {#if p.progresso !== null}
@@ -188,7 +222,7 @@
                 {#if a.nivel}<span class="muted">└</span>{/if}
                 <span class="dot" style="background:{corStatusAgente(a.status)}"></span>
                 <span class="nome">{a.agent}</span>
-                <span class="st" style="color:{corStatusAgente(a.status)}">{a.status}</span>
+                <span class="st" style="color:{corStatusAgente(a.status)}">{a.status === 'sua_vez' ? 'sua vez' : a.status}</span>
               </div>
             {/each}
           </div>
@@ -306,6 +340,10 @@
 <style>
   .app { max-width: 1400px; margin: 0 auto; padding: 16px 20px 28px; }
   header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .direita { display: flex; align-items: center; gap: 12px; }
+  .btn-alerta { font-size: 12px; padding: 3px 10px; }
+  .espera { border: 0; padding: 2px 0; font-size: 11.5px; text-align: left; display: flex; align-items: center; gap: 6px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .espera:hover { background: transparent; color: var(--text); }
   .marca { display: flex; align-items: center; gap: 10px; font-size: 15px; }
   .logo { width: 18px; height: 18px; border-radius: 50%; border: 5px solid #1d9e75; }
   .conexao { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--alerta); }

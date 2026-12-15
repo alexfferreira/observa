@@ -8,6 +8,7 @@ services:
     environment:
       OBSERVA_TOKEN: ${OBSERVA_TOKEN:-}
       OBSERVA_RETENCAO_DIAS: ${OBSERVA_RETENCAO_DIAS:-30}
+      OBSERVA_ESPERA_HORAS: ${OBSERVA_ESPERA_HORAS:-12}
       TZ: America/Cuiaba
     volumes:
       - observa_dados:/data

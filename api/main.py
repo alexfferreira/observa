@@ -29,6 +29,9 @@ STATIC_DIR = Path(os.getenv("OBSERVA_STATIC", Path(__file__).parent / "static"))
 MAX_PAYLOAD = 20_000  # bytes de payload guardados por evento
 
 ACTIVE_WINDOW = 10 * 60  # segundos sem evento até o agente ser considerado ocioso
+# por quanto tempo uma sessão parada esperando você continua contando em "Aguardando você"
+WAIT_WINDOW = int(os.getenv("OBSERVA_ESPERA_HORAS", "12")) * 3600
+ESPERANDO = ("aguardando", "sua_vez")  # aguardando = pede permissão; sua_vez = terminou e espera sua mensagem
 
 _lock = threading.Lock()
 _conn: sqlite3.Connection | None = None
@@ -169,8 +172,10 @@ def resumo(ev: str, p: dict) -> tuple[str, int]:
         return resumo_ferramenta(tool, inp) + " — falhou", 1
     if ev == "Notification":
         return _short(p.get("message") or "Aguardando você", 200), 0
+    if ev == "PermissionRequest":
+        return "Pede permissão: " + resumo_ferramenta(tool, inp), 0
     if ev == "Stop":
-        return "Terminou a resposta", 0
+        return "Terminou a resposta — sua vez", 0
     if ev == "SubagentStop":
         return f"{p.get('agent_type') or 'Subagente'} terminou", 0
     if ev == "SubagentStart":
@@ -188,6 +193,15 @@ def nome_agente(p: dict) -> str:
     return p.get("agent_type") or p.get("agent_name") or (
         f"subagente-{str(p['agent_id'])[:6]}" if p.get("agent_id") else "principal"
     )
+
+
+def _status_notificacao(p: dict) -> str:
+    """Notification vem tanto para pedido de permissão quanto para 'parado esperando você'."""
+    tipo = (p.get("notification_type") or "").lower()
+    msg = (p.get("message") or "").lower()
+    if tipo == "idle_prompt" or "waiting for your input" in msg:
+        return "sua_vez"
+    return "aguardando"
 
 
 def _upsert_agent(c, project, sid, agent, status, now, parent=None, desc=None):
@@ -285,9 +299,11 @@ def registrar(p: dict) -> dict:
         elif ev == "SubagentStop":
             _upsert_agent(c, project, sid, agent, "concluido", now, parent="principal")
         elif ev == "Stop":
-            _upsert_agent(c, project, sid, agent, "parado", now)
-        elif ev == "Notification":
+            _upsert_agent(c, project, sid, agent, "sua_vez", now)
+        elif ev == "PermissionRequest":
             _upsert_agent(c, project, sid, agent, "aguardando", now)
+        elif ev == "Notification":
+            _upsert_agent(c, project, sid, agent, _status_notificacao(p), now)
         else:
             _upsert_agent(c, project, sid, agent, "ativo", now, parent=None if agent == "principal" else "principal")
         # quem chama Task/Agent cria um filho
@@ -434,10 +450,18 @@ def resumo_geral():
     now = time.time()
     inicio_dia = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     ag = q("""SELECT status, last_seen FROM agents WHERE last_seen > ?""", (now - 86400,))
+    esperando = q(
+        f"""SELECT a.project, a.session_id, a.agent, a.status, a.last_seen,
+                  (SELECT summary FROM events e WHERE e.project=a.project AND e.session_id=a.session_id
+                   ORDER BY e.id DESC LIMIT 1) motivo
+           FROM agents a WHERE a.status IN ({",".join("?" * len(ESPERANDO))}) AND a.last_seen > ?
+           ORDER BY a.status, a.last_seen""",
+        (*ESPERANDO, now - WAIT_WINDOW))
     return {
         "projetos_ativos": q("SELECT COUNT(DISTINCT project) n FROM events WHERE ts > ?", (now - ACTIVE_WINDOW,))[0]["n"],
         "agentes_ativos": sum(1 for a in ag if a["status"] == "ativo" and now - a["last_seen"] < ACTIVE_WINDOW),
-        "aguardando": sum(1 for a in ag if a["status"] == "aguardando"),
+        "aguardando": len(esperando),
+        "esperando": esperando,
         "eventos_hoje": q("SELECT COUNT(*) n FROM events WHERE ts >= ?", (inicio_dia,))[0]["n"],
         "erros_hoje": q("SELECT COUNT(*) n FROM events WHERE ts >= ? AND is_error=1", (inicio_dia,))[0]["n"],
     }
@@ -455,7 +479,8 @@ def projetos():
     for r in rows:
         meus = [a for a in ag if a["project"] == r["project"]]
         r["agentes_ativos"] = sum(1 for a in meus if a["status"] == "ativo" and now - a["last_seen"] < ACTIVE_WINDOW)
-        r["aguardando"] = sum(1 for a in meus if a["status"] == "aguardando")
+        r["aguardando"] = sum(1 for a in meus if a["status"] in ESPERANDO and now - a["last_seen"] < WAIT_WINDOW)
+        r["permissao"] = sum(1 for a in meus if a["status"] == "aguardando" and now - a["last_seen"] < WAIT_WINDOW)
         r["ativo"] = bool(r["ultimo"] and now - r["ultimo"] < ACTIVE_WINDOW)
         f = fases.get(r["project"])
         r["progresso"] = calcular_fases(json.loads(f["data"]))["progresso"] if f else None
