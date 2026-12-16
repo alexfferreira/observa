@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api, corProjeto, tipo, hora, ha, TIPOS } from '$lib/util.js';
+  import Mapa from '$lib/Mapa.svelte';
 
   let projetos = $state([]);
   let resumo = $state({ projetos_ativos: 0, agentes_ativos: 0, aguardando: 0, esperando: [], eventos_hoje: 0, erros_hoje: 0 });
@@ -273,6 +274,7 @@
       <div class="barra">
         <div class="abas">
           <button class:ativa={aba === 'atividade'} onclick={() => (aba = 'atividade')}>Atividade ao vivo</button>
+          <button class:ativa={aba === 'mapa'} disabled={!selecionado} title={selecionado ? '' : 'Selecione um projeto'} onclick={() => (aba = 'mapa')}>Mapa</button>
           <button class:ativa={aba === 'fases'} disabled={!selecionado} title={selecionado ? '' : 'Selecione um projeto'} onclick={() => (aba = 'fases')}>
             Fases{#if projAtual?.progresso != null}&nbsp;<span class="muted">{projAtual.progresso}%</span>{/if}
           </button>
@@ -315,6 +317,8 @@
             <p class="vazio muted">Aguardando eventos…</p>
           {/each}
         </div>
+      {:else if aba === 'mapa'}
+        <Mapa {sessoes} projeto={selecionado} {agora} />
       {:else}
         <div class="fases">
           {#if !fases.existe}

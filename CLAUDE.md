@@ -21,6 +21,7 @@ Claude Code ──(hooks)──► hook/observa_hook.py ──POST /api/events�
 | --- | --- |
 | `api/main.py` | API inteira: banco, interpretação dos eventos, estado dos agentes, fases, SSE, entrega do front |
 | `web/src/routes/+page.svelte` | Tela única: métricas, lateral de projetos e agentes, abas Atividade ao vivo e Fases |
+| `web/src/lib/Mapa.svelte` | Aba Mapa: principal num orbe central e agentes em volta; a seta mostra o fluxo (ver Histórico de decisões) |
 | `web/src/lib/util.js` | Cores por projeto, rótulos dos tipos de evento, formatação de hora |
 | `web/src/app.css` | Variáveis de cor (claro/escuro) e classes de pílula |
 | `hook/observa_hook.py` | Script do hook. Só biblioteca padrão. Nunca pode travar nem falhar o Claude |
@@ -115,6 +116,11 @@ Mudança de esquema: o banco é criado com `CREATE TABLE IF NOT EXISTS`. Coluna 
   falso. Agora vira `segundo_plano` (ver Modelo de dados). Limitação: tarefa em background que termina sem
   `<task-notification>` fica em segundo plano até a janela de 3 h. A primeira versão usava um contador cego e
   vazava +1 a cada Monitor que expirava; por isso a contagem passou a ser por id.
+- Aba Mapa (`Mapa.svelte`): uma sessão por vez (seletor). Seta verde animada até o agente = delegou e ele trabalha;
+  linha cinza até o principal = devolveu o relatório; luz azul até o principal = tarefa em segundo plano (vigia ou
+  comando), avisa ao terminar; âmbar = pede permissão. Até 8 cartões; passando disso os menos importantes viram
+  "+N agentes". Subagentes sem nome viram um cartão só. Tudo achatado sob o principal (não mostra netos). Cores só por
+  variáveis de `app.css`. O palco tem tamanho fixo (1240×760) e é escalado para caber na largura.
 - Lateral de agentes: subagentes `subagente-<id>` do mesmo pai aparecem agrupados numa linha com contador.
 - "Aguardando você" contava só `Notification`. Passou a contar `PermissionRequest` (permissão),
   `Stop` do agente principal (sua vez) e `Notification` com `idle_prompt` (sua vez). Card lista os
