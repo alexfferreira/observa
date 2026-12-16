@@ -234,17 +234,22 @@ def _fim_bg(p: dict) -> str | None:
     return m.group(1).strip() if m else ""
 
 
-def _inicio_bg(ev: str, tool: str | None, p: dict) -> str | None:
-    """Id da tarefa em segundo plano iniciada por este evento ('' se não der para saber), ou None."""
+def _inicio_bg(ev: str, tool: str | None, p: dict) -> tuple[str, str, str] | None:
+    """(id, nome, tipo) da tarefa em segundo plano iniciada por este evento (id '' se não der para saber), ou None."""
     if ev != "PostToolUse":
         return None
     inp, resp = p.get("tool_input") or {}, p.get("tool_response")
     resp = resp if isinstance(resp, dict) else {}
     if tool == "Monitor":
-        return str(resp.get("taskId") or "")
+        return str(resp.get("taskId") or ""), _short(inp.get("description") or inp.get("command") or "Monitor", 100), "vigia"
     if tool == "Bash" and inp.get("run_in_background"):
-        return str(resp.get("backgroundTaskId") or "")
+        return str(resp.get("backgroundTaskId") or ""), _short(inp.get("description") or inp.get("command") or "comando", 100), "comando"
     return None
+
+
+def _bg_ts(v) -> float:
+    """Início da tarefa (as versões antigas guardavam só o número)."""
+    return float(v["ts"] if isinstance(v, dict) else v)
 
 
 def _bg_ler(c, project, sid, agent) -> dict:
@@ -256,7 +261,7 @@ def _bg_ler(c, project, sid, agent) -> dict:
 
 
 def _bg_gravar(c, project, sid, agent, tarefas: dict, now: float) -> None:
-    tarefas = {k: v for k, v in tarefas.items() if now - v < BG_WINDOW}  # descarta as que perderam o aviso de fim
+    tarefas = {k: v for k, v in tarefas.items() if now - _bg_ts(v) < BG_WINDOW}  # descarta as que perderam o aviso de fim
     c.execute("UPDATE agents SET bg_tasks=?, bg_pendentes=? WHERE project=? AND session_id=? AND agent=?",
               (json.dumps(tarefas), len(tarefas), project, sid, agent))
 
@@ -275,7 +280,7 @@ def _bg_fim(c, project, sid, tid: str, now: float) -> None:
 def _trabalho_pendente(c, project, sid, now) -> bool:
     """Há tarefa em segundo plano ou subagente rodando nesta sessão?"""
     for r in c.execute("SELECT agent FROM agents WHERE project=? AND session_id=? AND bg_tasks IS NOT NULL", (project, sid)).fetchall():
-        if any(now - v < BG_WINDOW for v in _bg_ler(c, project, sid, r["agent"]).values()):
+        if any(now - _bg_ts(v) < BG_WINDOW for v in _bg_ler(c, project, sid, r["agent"]).values()):
             return True
     r = c.execute("SELECT COUNT(*) n FROM agents WHERE project=? AND session_id=? AND status='ativo' AND parent IS NOT NULL AND last_seen>?",
                   (project, sid, now - ACTIVE_WINDOW)).fetchone()
@@ -393,7 +398,7 @@ def registrar(p: dict) -> dict:
         novo_bg = _inicio_bg(ev, tool, p)
         if novo_bg is not None:
             t = _bg_ler(c, project, sid, agent)
-            t[novo_bg or f"?{now}"] = now
+            t[novo_bg[0] or f"?{now}"] = {"ts": now, "nome": novo_bg[1], "tipo": novo_bg[2]}
             _bg_gravar(c, project, sid, agent, t, now)
         elif ev == "UserPromptSubmit":
             fim = _fim_bg(p)
@@ -618,6 +623,14 @@ def agentes(project: str, horas: int = 24):
     sessoes: dict[str, dict] = {}
     for a in rows:
         a["status"] = _status_efetivo(a, now)
+        try:
+            bg = json.loads(a.pop("bg_tasks", None) or "{}")
+        except ValueError:
+            bg = {}
+        a["bg"] = sorted(
+            ({"id": k, "ts": _bg_ts(v), "nome": v.get("nome") if isinstance(v, dict) else None,
+              "tipo": v.get("tipo") if isinstance(v, dict) else None}
+             for k, v in bg.items() if now - _bg_ts(v) < BG_WINDOW), key=lambda x: x["ts"])
         if a["status"] == "ativo" and now - a["last_seen"] > ACTIVE_WINDOW:
             a["status"] = "ocioso"
         s = sessoes.setdefault(a["session_id"], {"session_id": a["session_id"], "inicio": a["started"],

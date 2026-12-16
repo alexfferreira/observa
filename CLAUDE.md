@@ -41,7 +41,7 @@ Status de agente: `ativo`, `aguardando` (pede permissão), `sua_vez` (terminou e
 "Aguardando você" = `aguardando` + `sua_vez` com atividade nas últimas `OBSERVA_ESPERA_HORAS` (12 h).
 `segundo_plano` não conta como espera e entra em "Agentes rodando"; se o aviso de fim se perder, volta a
 `sua_vez` após `OBSERVA_SEGUNDO_PLANO_HORAS` (3 h). As tarefas em background ficam em `agents.bg_tasks`
-(JSON `{task_id: início}`, `bg_pendentes` = quantas): entram no `PostToolUse` de `Monitor` (`tool_response.taskId`)
+(JSON `{task_id: {ts, nome, tipo}}`, `bg_pendentes` = quantas; versões antigas guardavam só o número; `/api/projects/{p}/agentes` devolve `bg` por agente e a lateral mostra as tarefas sob o agente): entram no `PostToolUse` de `Monitor` (`tool_response.taskId`)
 ou `Bash` com `run_in_background` (`backgroundTaskId`) e saem no prompt `<task-notification>` com o mesmo
 `<task-id>` e `<status>` final **ou** `[Monitor expired after…]` (expiração não traz `<status>`). Evento
 intermediário de Monitor não encerra. Sem id, entra/sai uma marca anônima (`?<ts>`).

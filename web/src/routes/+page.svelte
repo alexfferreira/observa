@@ -253,6 +253,14 @@
                 <span class="nome">{a.agent}</span>
                 <span class="st" style="color:{corStatusAgente(a.status)}">{a.grupo ? a.resumo : a.status === 'sua_vez' ? 'sua vez' : a.status === 'segundo_plano' ? 'em segundo plano' : a.status}</span>
               </div>
+              {#each a.bg || [] as t (t.id + t.ts)}
+                <div class="agente tarefa-bg" style="padding-left:{(a.nivel + 1) * 14}px" title={t.nome || ''}>
+                  <span class="muted">└</span>
+                  <span class="muted">{t.tipo === 'comando' ? '⚙' : '◔'}</span>
+                  <span class="nome">{t.nome || (t.tipo === 'comando' ? 'comando em segundo plano' : 'vigia em segundo plano')}</span>
+                  <span class="st muted">{ha(t.ts)}</span>
+                </div>
+              {/each}
             {/each}
           </div>
         {:else}
@@ -402,6 +410,7 @@
   .agente { display: flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 3px 8px; }
   .agente .nome { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .agente .st { font-size: 11px; }
+  .tarefa-bg { font-size: 12px; opacity: 0.85; }
   .vazio { font-size: 12px; padding: 8px; }
 
   main { overflow: hidden; min-height: 70vh; }
