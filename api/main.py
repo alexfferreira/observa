@@ -627,6 +627,7 @@ def agentes(project: str, horas: int = 24):
     for u in q("""SELECT e.session_id, e.agent, e.event, e.tool, e.summary, e.ts, e.is_error FROM events e
                   JOIN (SELECT session_id, agent, MAX(id) mid FROM events
                         WHERE project=? AND ts>? AND event IN ('PreToolUse','UserPromptSubmit')
+                          AND COALESCE(tool,'') <> 'SubagentHandback'
                         GROUP BY session_id, agent) m ON e.id = m.mid""",
                (project, now - horas * 3600)):
         ult[(u["session_id"], u["agent"])] = {"evento": u["event"], "ferramenta": u["tool"], "resumo": u["summary"], "ts": u["ts"]}

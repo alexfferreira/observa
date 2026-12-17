@@ -122,8 +122,9 @@ Mudança de esquema: o banco é criado com `CREATE TABLE IF NOT EXISTS`. Coluna 
   "+N agentes". Subagentes sem nome viram um cartão só. Tudo achatado sob o principal (não mostra netos). Cores só por
   variáveis de `app.css`. O palco tem tamanho fixo (1240×760) e é escalado para caber na largura.
   Toda ligação tem luz em movimento (cometas via `stroke-dashoffset`; mais rápida nas ativas, discreta nas concluídas).
-  A etiqueta da linha mostra o verbo e a última ação do agente (`ultima` em `/api/projects/{p}/agentes`: último
-  `PreToolUse` ou prompt do agente); passar o mouse ou focar (teclado) no cartão ou no orbe abre um popup com detalhes.
+  A linha leva só uma etiqueta curta com o verbo; a ação do agente fica numa faixa na base do cartão (`ultima` em
+  `/api/projects/{p}/agentes`: último `PreToolUse` ou prompt, sem `SubagentHandback`, que é só a devolução do relatório);
+  passar o mouse ou focar (teclado) no cartão ou no orbe abre um popup com detalhes.
   O movimento fica LIGADO por padrão e há um botão para desligar (salvo em `localStorage`): o Windows do Alex reporta
   `prefers-reduced-motion: reduce` e respeitar isso por padrão escondia a animação.
 - Lateral de agentes: subagentes `subagente-<id>` do mesmo pai aparecem agrupados numa linha com contador.

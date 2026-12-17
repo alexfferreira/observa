@@ -8,7 +8,7 @@
 
   const W = 1240, H = 760;
   const CX = W / 2, CY = H / 2 - 6, RX = 470, RY = 262, RO = 116;
-  const NW = 260, NH = 96, MAX = 8;
+  const NW = 260, NH = 124, MAX = 8;   // NH inclui a faixa de ação na base do cartão
 
   let sel = $state('');
   let larg = $state(W);
@@ -55,8 +55,10 @@
   // "o que está fazendo": última ferramenta/prompt do agente; senão, a descrição da tarefa
   function acaoAgente(a) {
     if (a.ultima?.resumo) return a.ultima.resumo;
+    if (a.status === 'concluido' || a.status === 'encerrado') return 'devolveu o relatório';
     return a.description || '';
   }
+  const vivo = (st) => st === 'ativo' || st === 'segundo_plano' || st === 'aguardando';
   function linhasAgente(a, e) {
     const l = [['Tarefa', a.description || '—']];
     if (a.ultima?.resumo) l.push([a.status === 'ativo' || a.status === 'segundo_plano' ? 'Agora' : 'Última ação', `${a.ultima.resumo} · ${ha(a.ultima.ts)}`]);
@@ -81,7 +83,7 @@
     const nos = nomeados.map((a) => {
       const e = estado(a);
       return { key: a.agent, nome: a.agent, desc: a.description || '', icone: icone(a.agent), ...e,
-        rotulo: rotuloAgente(a, e), acao: acaoAgente(a), linhas: linhasAgente(a, e), quando: a.last_seen, ordem: a.started };
+        rotulo: rotuloAgente(a, e), acao: acaoAgente(a), faixaK: vivo(a.status) ? 'agora' : 'última', viva: vivo(a.status), linhas: linhasAgente(a, e), quando: a.last_seen, ordem: a.started };
     });
     if (semNome.length) {
       const n = semNome.length;
@@ -95,7 +97,7 @@
       for (const a of semNome) porStatus[a.status] = (porStatus[a.status] || 0) + 1;
       nos.push({ key: 'grupo', nome: 'subagentes sem nome', desc: `${n} no total`, icone: 'camadas', ...e,
         rotulo: aguard ? 'aguardando você' : trab ? `${trab} trabalhando` : `${n} relatórios`,
-        acao: trab && recente?.ultima?.resumo ? recente.ultima.resumo : `${n} subagentes sem tipo definido`,
+        acao: trab && recente?.ultima?.resumo ? recente.ultima.resumo : 'todos devolveram o relatório', faixaK: trab ? 'agora' : '', viva: trab > 0,
         linhas: [['Total', String(n)], ...Object.entries(porStatus).map(([k, v]) => [k.replace('_', ' '), String(v)]),
           ...(recente?.ultima?.resumo ? [['Última ação', `${recente.ultima.resumo} · ${ha(recente.ultima.ts)}`]] : [])],
         quando: Math.max(...semNome.map((a) => a.last_seen)), ordem: Math.min(...semNome.map((a) => a.started)) });
@@ -105,7 +107,7 @@
         const cmd = t.tipo === 'comando';
         nos.push({ key: `bg:${t.id}${t.ts}`, nome: cmd ? 'comando' : 'vigia', desc: t.nome || (cmd ? 'comando em segundo plano' : 'vigia em segundo plano'),
           icone: cmd ? 'term' : 'olho', tom: 'and', texto: 'segundo plano', fluxo: 'in', anim: true, prio: 1,
-          rotulo: 'avisa ao terminar', acao: t.nome || '', quando: t.ts, ordem: t.ts,
+          rotulo: 'avisa ao terminar', acao: t.nome || (cmd ? 'comando' : 'vigia'), faixaK: cmd ? 'comando' : 'vigiando', viva: true, quando: t.ts, ordem: t.ts,
           linhas: [['Tipo', cmd ? 'comando em segundo plano' : 'vigia (Monitor)'], [cmd ? 'Comando' : 'Vigiando', t.nome || '—'], ['Início', ha(t.ts)],
             ['Quando termina', 'o principal recebe um aviso']] });
       }
@@ -117,7 +119,7 @@
     const vis = nos.filter((n) => escolhidos.has(n.key));
     const resto = nos.length - vis.length;
     vis.push({ key: 'mais', nome: `+${resto} agentes`, desc: 'recolhidos (mais antigos)', icone: 'camadas', tom: 'mudo',
-      texto: 'concluídos', fluxo: 'in', anim: false, prio: 2, rotulo: `+${resto} relatórios`, acao: 'agentes mais antigos', quando: 0, ordem: Infinity,
+      texto: 'concluídos', fluxo: 'in', anim: false, prio: 2, rotulo: `+${resto} relatórios`, acao: 'agentes mais antigos', faixaK: '', viva: false, quando: 0, ordem: Infinity,
       linhas: [['Recolhidos', String(resto)], ['Motivo', `o mapa mostra até ${MAX} cartões`]] });
     return vis;
   }
@@ -272,20 +274,24 @@
         </div>
 
         {#each nos as n (n.key)}
-          <div class="rot" style="left: {n.mid[0]}px; top: {n.mid[1]}px; --cor: {v(n.tom)}" title="{n.rotulo}{n.acao ? ' · ' + n.acao : ''}">
-            <span class="rot-v"><span class="pt"></span>{n.rotulo}</span>
-            {#if n.acao}<span class="rot-d">{curto(n.acao, 42)}</span>{/if}
+          <div class="rot" style="left: {n.mid[0]}px; top: {n.mid[1]}px; --cor: {v(n.tom)}">
+            <span class="pt"></span>{n.rotulo}
           </div>
         {/each}
 
         {#each nos as n (n.key)}
           <button type="button" class="no" style="left: {n.x}px; top: {n.y}px; width: {NW}px; height: {NH}px; --cor: {v(n.tom)}" aria-label="Detalhes de {n.nome}"
             onmouseenter={() => (foco = n.key)} onmouseleave={() => (foco = '')} onfocus={() => (foco = n.key)} onblur={() => (foco = '')}>
-            <svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html ICONES[n.icone]}</svg>
-            <span class="txt">
-              <b class="nome">{n.nome}</b>
-              <span class="desc">{n.desc || '—'}</span>
-              <span class="est"><span class="pt"></span>{n.texto}{#if n.quando}<span class="muted">&nbsp;· {ha(n.quando)}</span>{/if}</span>
+            <span class="topo-no">
+              <svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{@html ICONES[n.icone]}</svg>
+              <span class="txt">
+                <b class="nome">{n.nome}</b>
+                <span class="desc">{n.desc || '—'}</span>
+                <span class="est"><span class="pt"></span>{n.texto}{#if n.quando}<span class="muted">&nbsp;· {ha(n.quando)}</span>{/if}</span>
+              </span>
+            </span>
+            <span class="faixa" class:viva={n.viva}>
+              {#if n.faixaK}<span class="f-k">{n.faixaK}</span>{/if}<span class="f-v">{n.acao}</span>
             </span>
           </button>
         {/each}
@@ -371,11 +377,25 @@
 
   .no, .no:hover {
     font: inherit; color: inherit; text-align: left; cursor: default;
-    position: absolute; box-sizing: border-box; padding: 14px; display: flex; align-items: center; gap: 12px; border-radius: 20px;
+    position: absolute; box-sizing: border-box; padding: 0; display: flex; flex-direction: column; border-radius: 20px; overflow: hidden;
     background: linear-gradient(145deg, color-mix(in srgb, var(--surface) 88%, transparent), color-mix(in srgb, var(--surface) 50%, transparent));
     border: 1px solid var(--border-strong); backdrop-filter: blur(12px);
     box-shadow: 0 14px 38px rgba(0, 0, 0, 0.28), inset 0 1px 0 color-mix(in srgb, var(--text) 12%, transparent);
   }
+  .topo-no { display: flex; align-items: center; gap: 12px; padding: 14px 14px 10px; flex: 1; min-height: 0; }
+  .faixa {
+    display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; flex: none; font-size: 11.5px; line-height: 16px;
+    border-top: 1px solid color-mix(in srgb, var(--cor) 28%, var(--border));
+    background: linear-gradient(90deg, color-mix(in srgb, var(--cor) 9%, transparent), color-mix(in srgb, var(--cor) 4%, transparent));
+  }
+  .faixa.viva {
+    background-image: linear-gradient(100deg, transparent 0 38%, color-mix(in srgb, var(--cor) 32%, transparent) 50%, transparent 62% 100%),
+      linear-gradient(90deg, color-mix(in srgb, var(--cor) 12%, transparent), color-mix(in srgb, var(--cor) 6%, transparent));
+    background-size: 260% 100%, 100% 100%; background-repeat: no-repeat; animation: varre 2.4s linear infinite;
+  }
+  @keyframes varre { from { background-position: 160% 0, 0 0; } to { background-position: -60% 0, 0 0; } }
+  .f-k { flex: none; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--cor); }
+  .f-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 11.5px; }
   .ic {
     flex: none; width: 42px; height: 42px; padding: 10px; box-sizing: border-box; border-radius: 13px; color: var(--cor);
     background: color-mix(in srgb, var(--cor) 14%, transparent); border: 1px solid color-mix(in srgb, var(--cor) 32%, transparent);
@@ -389,13 +409,11 @@
   .orbe:focus-visible, .no:focus-visible { outline: 2px solid var(--cor); outline-offset: 3px; }
   .agora { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rot {
-    position: absolute; transform: translate(-50%, -50%); max-width: 250px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
-    padding: 5px 12px; border-radius: 12px; font-size: 12px; line-height: 16px; white-space: nowrap; pointer-events: none;
+    position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center;
+    padding: 3px 10px; border-radius: 12px; font-size: 11.5px; line-height: 16px; white-space: nowrap; pointer-events: none; color: var(--text-2);
     background: color-mix(in srgb, var(--bg) 90%, transparent); border: 1px solid color-mix(in srgb, var(--cor) 45%, transparent);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); backdrop-filter: blur(6px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2); backdrop-filter: blur(6px);
   }
-  .rot-v { color: var(--text); font-weight: 600; }
-  .rot-d { max-width: 226px; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--text-2); }
   .pop {
     position: absolute; z-index: 5; box-sizing: border-box; padding: 12px 14px; border-radius: 14px; pointer-events: none;
     background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid color-mix(in srgb, var(--cor) 50%, var(--border-strong));
@@ -414,6 +432,6 @@
   .amostra.bg { border-color: var(--andamento); border-top-style: dotted; border-top-width: 3px; }
 
   .mov { font-size: 12.5px; padding: 6px 12px; border-radius: 12px; }
-  .parado .pts, .parado .anel { animation: none; }
+  .parado .pts, .parado .anel, .parado .faixa.viva { animation: none; }
   .parado .luz, .parado .luz-g { animation: none; opacity: 0; }
 </style>
