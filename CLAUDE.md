@@ -121,6 +121,11 @@ Mudança de esquema: o banco é criado com `CREATE TABLE IF NOT EXISTS`. Coluna 
   comando), avisa ao terminar; âmbar = pede permissão. Até 8 cartões; passando disso os menos importantes viram
   "+N agentes". Subagentes sem nome viram um cartão só. Tudo achatado sob o principal (não mostra netos). Cores só por
   variáveis de `app.css`. O palco tem tamanho fixo (1240×760) e é escalado para caber na largura.
+  Toda ligação tem luz em movimento (cometas via `stroke-dashoffset`; mais rápida nas ativas, discreta nas concluídas).
+  A etiqueta da linha mostra o verbo e a última ação do agente (`ultima` em `/api/projects/{p}/agentes`: último
+  `PreToolUse` ou prompt do agente); passar o mouse ou focar (teclado) no cartão ou no orbe abre um popup com detalhes.
+  O movimento fica LIGADO por padrão e há um botão para desligar (salvo em `localStorage`): o Windows do Alex reporta
+  `prefers-reduced-motion: reduce` e respeitar isso por padrão escondia a animação.
 - Lateral de agentes: subagentes `subagente-<id>` do mesmo pai aparecem agrupados numa linha com contador.
 - "Aguardando você" contava só `Notification`. Passou a contar `PermissionRequest` (permissão),
   `Stop` do agente principal (sua vez) e `Notification` com `idle_prompt` (sua vez). Card lista os

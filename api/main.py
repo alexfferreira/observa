@@ -147,6 +147,8 @@ def resumo_ferramenta(tool: str, inp: dict) -> str:
     if tool in ("Task", "Agent"):
         tipo = inp.get("subagent_type") or "subagente"
         return f"Cria {tipo}: {_short(inp.get('description') or inp.get('prompt'), 100)}"
+    if tool == "Monitor" and inp.get("description"):
+        return f"Monitor: {_short(inp.get('description'), 120)}"
     if tool == "WebFetch":
         return f"WebFetch {_short(inp.get('url'), 120)}"
     if tool == "WebSearch":
@@ -620,9 +622,18 @@ def agentes(project: str, horas: int = 24):
     now = time.time()
     rows = q("""SELECT * FROM agents WHERE project=? AND last_seen > ? ORDER BY started""",
              (project, now - horas * 3600))
+    # última ação de cada agente (ferramenta que ia usar ou prompt recebido), para mostrar o que ele está fazendo
+    ult = {}
+    for u in q("""SELECT e.session_id, e.agent, e.event, e.tool, e.summary, e.ts, e.is_error FROM events e
+                  JOIN (SELECT session_id, agent, MAX(id) mid FROM events
+                        WHERE project=? AND ts>? AND event IN ('PreToolUse','UserPromptSubmit')
+                        GROUP BY session_id, agent) m ON e.id = m.mid""",
+               (project, now - horas * 3600)):
+        ult[(u["session_id"], u["agent"])] = {"evento": u["event"], "ferramenta": u["tool"], "resumo": u["summary"], "ts": u["ts"]}
     sessoes: dict[str, dict] = {}
     for a in rows:
         a["status"] = _status_efetivo(a, now)
+        a["ultima"] = ult.get((a["session_id"], a["agent"]))
         try:
             bg = json.loads(a.pop("bg_tasks", None) or "{}")
         except ValueError:
